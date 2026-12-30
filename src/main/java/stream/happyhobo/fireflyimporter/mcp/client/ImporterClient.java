@@ -1,0 +1,226 @@
+package stream.happyhobo.fireflyimporter.mcp.client;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.http.MediaType;
+import org.springframework.http.client.MultipartBodyBuilder;
+import org.springframework.core.io.FileSystemResource;
+import org.springframework.http.HttpHeaders;
+import org.springframework.stereotype.Service;
+import org.springframework.web.client.RestClient;
+
+import stream.happyhobo.fireflyimporter.mcp.config.ImporterProperties;
+
+import tools.jackson.databind.JsonNode;
+import tools.jackson.databind.json.JsonMapper;
+
+/**
+ * HTTP client for the Firefly III Data Importer API and its secret-gated auto endpoints.
+ */
+@Service
+public class ImporterClient {
+
+    private static final int MAX_BODY_CHARS = 600;
+
+    private final RestClient restClient;
+    private final ImporterProperties properties;
+    private final JsonMapper jsonMapper = JsonMapper.builder().build();
+
+    public ImporterClient(RestClient importerRestClient, ImporterProperties properties) {
+        this.restClient = importerRestClient;
+        this.properties = properties;
+    }
+
+    public List<ImportFlow> listImportFlows() {
+        ApiResponse response = execute(authorized(restClient.get()
+                .uri("/api/import-flows")
+                .accept(MediaType.APPLICATION_JSON)));
+        ensureSuccess(response, "GET /api/import-flows");
+        return List.of(readJson(response, ImportFlow[].class));
+    }
+
+    public ValidationResult validateImportFlow(String flow) {
+        if (flow == null || flow.isBlank()) {
+            throw new ImporterApiException("flow is required.");
+        }
+        String cleaned = flow.trim();
+        if (!cleaned.matches("[A-Za-z0-9_-]+")) {
+            throw new ImporterApiException("Invalid flow key: " + cleaned);
+        }
+        ApiResponse response = execute(authorized(restClient.get()
+                .uri("/api/import-flows/validate/{flow}", cleaned)
+                .accept(MediaType.APPLICATION_JSON)));
+        ensureSuccess(response, "GET /api/import-flows/validate/" + cleaned);
+        return readJson(response, ValidationResult.class);
+    }
+
+    public String autoUpload(String configJsonPath, String importableFilePath) {
+        String secret = requireSecret();
+        Path configPath = requireReadableFile(configJsonPath, "config JSON file");
+
+        MultipartBodyBuilder multipart = new MultipartBodyBuilder();
+        multipart.part("secret", secret);
+        multipart.part("json", new FileSystemResource(configPath));
+        if (importableFilePath != null && !importableFilePath.isBlank()) {
+            Path importablePath = requireReadableFile(importableFilePath, "importable file");
+            multipart.part("importable", new FileSystemResource(importablePath));
+        }
+
+        ApiResponse response = execute(authorized(restClient.post()
+                .uri("/autoupload")
+                .contentType(MediaType.MULTIPART_FORM_DATA)
+                .accept(MediaType.APPLICATION_JSON)
+                .body(multipart.build())));
+        return extractMessage(response, "auto-upload");
+    }
+
+    private RestClient.RequestHeadersSpec<?> authorized(RestClient.RequestHeadersSpec<?> spec) {
+        String token = properties.accessToken();
+        if (token == null || token.isBlank()) {
+            return spec;
+        }
+        return spec.header(HttpHeaders.AUTHORIZATION, "Bearer " + token);
+    }
+
+    private String requireSecret() {
+        String secret = properties.autoImportSecret();
+        if (secret == null || secret.isBlank()) {
+            throw new ImporterApiException(
+                    "AUTO_IMPORT_SECRET is not configured for this MCP server. "
+                            + "Set FIREFLY_IMPORTER_AUTO_IMPORT_SECRET to the importer's AUTO_IMPORT_SECRET.");
+        }
+        if (secret.length() < 16) {
+            throw new ImporterApiException("The configured AUTO_IMPORT_SECRET must be at least 16 characters.");
+        }
+        return secret;
+    }
+
+    private Path requireReadableFile(String rawPath, String label) {
+        if (rawPath == null || rawPath.isBlank()) {
+            throw new ImporterApiException(label + " path is required.");
+        }
+        Path path;
+        try {
+            path = Path.of(rawPath.trim()).toAbsolutePath().normalize();
+        }
+        catch (RuntimeException e) {
+            throw new ImporterApiException("Invalid " + label + " path: " + rawPath, e);
+        }
+        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
+            throw new ImporterApiException(label + " is not a readable file on the MCP server: " + path);
+        }
+        return path;
+    }
+
+    private String extractMessage(ApiResponse response, String operation) {
+        ensureSuccess(response, operation);
+        try {
+            JsonNode node = jsonMapper.readTree(response.body());
+            if (node != null && node.isObject()) {
+                if (node.hasNonNull("error")) {
+                    throw new ImporterApiException("Importer " + operation + " failed: " + node.get("error").asText());
+                }
+                if (node.hasNonNull("message")) {
+                    return node.get("message").asText();
+                }
+            }
+        }
+        catch (ImporterApiException e) {
+            throw e;
+        }
+        catch (RuntimeException ignored) {
+            // Fall through to the unexpected-response error below.
+        }
+        throw new ImporterApiException(
+                "Unexpected response from importer for " + operation + ": " + humanText(response.body()));
+    }
+
+    private <T> T readJson(ApiResponse response, Class<T> type) {
+        try {
+            return jsonMapper.readValue(response.body(), type);
+        }
+        catch (RuntimeException e) {
+            throw new ImporterApiException(
+                    "Importer returned invalid JSON (HTTP " + response.status() + "): " + humanText(response.body()), e);
+        }
+    }
+
+    private void ensureSuccess(ApiResponse response, String operation) {
+        if (response.status() < 200 || response.status() >= 300) {
+            String detail = jsonErrorDetail(response.body());
+            if (detail == null) {
+                detail = humanText(response.body());
+            }
+            throw new ImporterApiException(
+                    "Importer call failed for " + operation + " (HTTP " + response.status() + "): "
+                            + detail);
+        }
+    }
+
+    private String jsonErrorDetail(String body) {
+        try {
+            JsonNode node = jsonMapper.readTree(body);
+            if (node != null && node.isObject()) {
+                if (node.hasNonNull("error")) {
+                    return node.get("error").asText();
+                }
+                if (node.hasNonNull("message")) {
+                    return node.get("message").asText();
+                }
+            }
+        }
+        catch (RuntimeException ignored) {
+            // Not JSON; fall back to the plain-text rendering.
+        }
+        return null;
+    }
+
+    private ApiResponse execute(RestClient.RequestHeadersSpec<?> spec) {
+        try {
+            return spec.exchange((request, response) -> {
+                byte[] bytes = response.getBody() == null ? new byte[0] : response.getBody().readAllBytes();
+                return new ApiResponse(response.getStatusCode().value(),
+                        new String(bytes, StandardCharsets.UTF_8));
+            });
+        }
+        catch (RuntimeException e) {
+            throw new ImporterApiException("Could not reach the data importer at " + properties.baseUrl() + ": "
+                    + e.getMessage(), e);
+        }
+    }
+
+    private static String humanText(String body) {
+        if (body == null || body.isBlank()) {
+            return "(empty response)";
+        }
+        String text = body;
+        if (text.stripLeading().startsWith("<")) {
+            Map<String, String> entities = new LinkedHashMap<>();
+            entities.put("&nbsp;", " ");
+            entities.put("&amp;", "&");
+            entities.put("&quot;", "\"");
+            entities.put("&#039;", "'");
+            entities.put("&lt;", "<");
+            entities.put("&gt;", ">");
+            text = text.replaceAll("(?s)<script[^>]*>.*?</script>", " ");
+            text = text.replaceAll("(?s)<style[^>]*>.*?</style>", " ");
+            text = text.replaceAll("(?s)<[^>]+>", " ");
+            for (Map.Entry<String, String> entry : entities.entrySet()) {
+                text = text.replace(entry.getKey(), entry.getValue());
+            }
+        }
+        text = text.replaceAll("\\s+", " ").trim();
+        if (text.length() > MAX_BODY_CHARS) {
+            text = text.substring(0, MAX_BODY_CHARS) + "...";
+        }
+        return text.isEmpty() ? "(empty response)" : text;
+    }
+
+    private record ApiResponse(int status, String body) {
+    }
+}

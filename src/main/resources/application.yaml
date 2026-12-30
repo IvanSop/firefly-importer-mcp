@@ -1,0 +1,50 @@
+spring:
+  application:
+    name: firefly-importer-mcp
+  ai:
+    mcp:
+      server:
+        name: firefly-importer-mcp
+        version: 0.0.1-SNAPSHOT
+        type: SYNC
+        # STREAMABLE = MCP Streamable HTTP at POST /mcp (legacy 2025 protocol).
+        # Use MODERN for the 2026-07-28 protocol revision.
+        protocol: STREAMABLE
+        instructions: "MCP server for the Firefly III Data Importer."
+        capabilities:
+          tool: true
+          resource: true
+          prompt: true
+        streamable-http:
+          mcp-endpoint: /mcp
+
+server:
+  port: 8080
+  shutdown: graceful
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+mcp:
+  auth:
+    # Open WebUI Auth=Bearer sends this token on every MCP request.
+    # Leave empty to disable MCP endpoint authentication (local development only).
+    bearer-token: ${MCP_BEARER_TOKEN:}
+
+firefly:
+  importer:
+    base-url: ${FIREFLY_IMPORTER_BASE_URL:http://localhost:8081}
+    # Firefly III Personal Access Token. Sent to the importer as Authorization: Bearer.
+    # Leave empty if the importer itself has a token/OAuth session configured.
+    access-token: ${FIREFLY_III_ACCESS_TOKEN:}
+    # Must match AUTO_IMPORT_SECRET on the importer. Used by auto_upload.
+    auto-import-secret: ${FIREFLY_IMPORTER_AUTO_IMPORT_SECRET:}
+    # Timeout for importer calls, including synchronous imports.
+    request-timeout: ${FIREFLY_IMPORTER_REQUEST_TIMEOUT:10m}
