@@ -37,28 +37,55 @@ Imports are synchronous. The default request timeout is 10 minutes.
 
 ## Authentication
 
-Two independent bearer tokens.
+Selected with `MCP_AUTH_MODE`.
 
-| Token | Env var | Direction | Purpose |
-| --- | --- | --- | --- |
-| MCP access token | `MCP_BEARER_TOKEN` | Open WebUI/client → MCP | Protects `/mcp` with `Authorization: Bearer <token>` |
-| Firefly Personal Access Token | `FIREFLY_III_ACCESS_TOKEN` | MCP → importer → Firefly III | Importer uses it for Firefly API calls |
+### Bearer mode (default)
 
-### MCP access token
-Set `MCP_BEARER_TOKEN` and configure the client to send it. In Open WebUI MCP connection settings:
+Two tokens:
+
+| Token | Env var | Direction |
+| --- | --- | --- |
+| MCP access token | `MCP_BEARER_TOKEN` | Open WebUI/client → MCP |
+| Firefly Personal Access Token | `FIREFLY_III_ACCESS_TOKEN` | MCP → importer → Firefly III |
+
+In Open WebUI MCP connection settings:
 
 - **URL**: `http://host.docker.internal:8080/mcp` (or the MCP service name)
 - **Auth**: `Bearer`
 - **Key**: value of `MCP_BEARER_TOKEN`
 
-All requests to `/mcp` without the correct token get `401 Unauthorized`. `/actuator/health` stays public. If `MCP_BEARER_TOKEN` is empty, the MCP endpoint is unauthenticated (local development only; a warning is logged at startup).
+Missing or wrong token on `/mcp` gets `401 Unauthorized`. `/actuator/health` is public. If `MCP_BEARER_TOKEN` is empty, MCP auth is disabled (local dev only; a warning is logged).
 
-### Firefly token
-Create a Personal Access Token in Firefly III and set `FIREFLY_III_ACCESS_TOKEN` on the MCP server. The MCP server sends it to the importer as `Authorization: Bearer <token>` on every request. The importer's `SecretManager` uses the incoming bearer token for Firefly API calls.
+`FIREFLY_III_ACCESS_TOKEN` is sent to the importer as `Authorization: Bearer <token>` on every request. The importer's `SecretManager` uses it for Firefly API calls, so the importer web UI can still use OAuth login. The two tokens may be the same value.
 
-This lets MCP work while the importer web UI keeps using OAuth login. MCP does not run OAuth itself.
+### OAuth mode (Open WebUI OAuth 2.1 Static)
 
-The two tokens may be the same value, but they serve different purposes. If `FIREFLY_III_ACCESS_TOKEN` is empty, the importer falls back to its own configured token or OAuth session (which MCP requests cannot use).
+Set:
+
+```bash
+MCP_AUTH_MODE=oauth
+MCP_PUBLIC_URL=http://localhost:8080      # reachable by browser and Open WebUI
+FIREFLY_III_URL=https://firefly.example   # reachable by browser and MCP server
+```
+
+Then:
+
+1. Add the MCP server in Open WebUI with Auth `OAuth 2.1 (Static)`. Enter the Firefly OAuth client ID and secret (secret may be empty for a public client).
+2. Click **Register Client**. Open WebUI shows the redirect URI:
+   `<WEBUI_URL>/oauth/clients/mcp:<Connection ID>/callback`
+3. Create a Firefly III OAuth client with that exact callback URL. Public/PKCE (no secret) or confidential (with secret) both work.
+4. Save the Open WebUI connection and connect your account. The browser goes to MCP `/oauth/authorize`, which redirects to Firefly's login page.
+5. After login, Firefly redirects to Open WebUI's callback. Open WebUI exchanges the code at MCP `/oauth/token`, which proxies to Firefly `/oauth/token`. Firefly issues the access + refresh tokens; Open WebUI stores and refreshes them per user.
+6. Open WebUI sends `Authorization: Bearer <Firefly access token>` to `/mcp`. MCP forwards the token to the importer, and the importer calls Firefly III as that user.
+
+MCP serves the OAuth metadata:
+
+- `/.well-known/oauth-protected-resource` (and `/mcp` path variant)
+- `/.well-known/oauth-authorization-server` (and `/.well-known/openid-configuration`)
+
+and proxies `/oauth/authorize` and `/oauth/token` to Firefly. The RFC 8707 `resource` parameter is stripped before forwarding because Firefly does not use it. No tokens are stored by MCP in OAuth mode; `MCP_BEARER_TOKEN` is ignored. `FIREFLY_III_ACCESS_TOKEN` is not needed.
+
+If Firefly III is behind an external auth provider such as Authelia, Firefly OAuth clients do not work; use bearer mode with a PAT.
 
 ## Build
 
@@ -80,6 +107,16 @@ java -jar build/libs/app.jar
 Health: `http://localhost:8080/actuator/health`
 
 MCP endpoint: `http://localhost:8080/mcp` (requires `Authorization: Bearer <MCP_BEARER_TOKEN>`)
+
+OAuth mode:
+
+```bash
+MCP_AUTH_MODE=oauth \
+MCP_PUBLIC_URL=http://localhost:8080 \
+FIREFLY_III_URL=https://firefly.example \
+FIREFLY_IMPORTER_BASE_URL=http://localhost:8081 \
+java -jar build/libs/app.jar
+```
 
 ## Docker
 
@@ -105,6 +142,17 @@ For `auto_upload`, mount the directory containing the files and pass paths insid
 docker run --rm -p 8080:8080 \
   -v /host/imports:/imports:ro \
   ... \
+  firefly-importer-mcp:local
+```
+
+OAuth mode:
+
+```bash
+docker run --rm -p 8080:8080 \
+  -e MCP_AUTH_MODE=oauth \
+  -e MCP_PUBLIC_URL=http://localhost:8080 \
+  -e FIREFLY_III_URL=https://firefly.example \
+  -e FIREFLY_IMPORTER_BASE_URL=http://host.docker.internal:8081 \
   firefly-importer-mcp:local
 ```
 
@@ -139,8 +187,11 @@ Client config syntax varies. Some clients use `"streamableHttp"` or `"transport"
 
 | Environment variable | Default | Description |
 | --- | --- | --- |
-| `MCP_BEARER_TOKEN` | (empty) | Bearer token required on `/mcp`; empty disables MCP auth |
-| `FIREFLY_III_ACCESS_TOKEN` | (empty) | Firefly III Personal Access Token forwarded to the importer |
+| `MCP_AUTH_MODE` | `bearer` | `bearer` (static key + PAT) or `oauth` (Open WebUI OAuth 2.1 against Firefly) |
+| `MCP_BEARER_TOKEN` | (empty) | Bearer mode: token required on `/mcp`; empty disables MCP auth |
+| `MCP_PUBLIC_URL` | `http://localhost:8080` | Public MCP base URL used in OAuth metadata and redirects |
+| `FIREFLY_III_URL` | (empty) | OAuth mode: Firefly III base URL for authorize/token proxy |
+| `FIREFLY_III_ACCESS_TOKEN` | (empty) | Bearer mode: Firefly PAT forwarded to the importer |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `FIREFLY_IMPORTER_BASE_URL` | `http://localhost:8081` | Base URL of the data importer |
 | `FIREFLY_IMPORTER_AUTO_IMPORT_SECRET` | (empty) | Matches importer `AUTO_IMPORT_SECRET`; used by `auto_upload` |
@@ -154,11 +205,17 @@ MCP server settings live under `spring.ai.mcp.server` in `src/main/resources/app
 ```text
 src/main/java/stream/happyhobo/fireflyimporter/mcp
 ├── FireflyImporterMcpApplication.java
-├── auth/BearerTokenAuthFilter.java    # MCP endpoint bearer auth
+├── auth/BearerTokenAuthFilter.java    # MCP endpoint auth (bearer/oauth)
+├── auth/McpTransportContextConfiguration.java  # per-request bearer token
+├── auth/RequestTokenResolver.java
 ├── client/ImporterClient.java         # importer HTTP calls + Firefly bearer header
+├── config/FireflyOAuthProperties.java # firefly.oauth.* settings
+├── config/McpProperties.java          # mcp.public-url
 ├── config/ImporterProperties.java     # firefly.importer.* settings
 ├── config/McpAuthProperties.java      # mcp.auth.* settings
 ├── config/ImporterClientConfiguration.java
+├── config/FireflyOAuthConfiguration.java
+├── oauth/OAuthController.java         # metadata + authorize/token proxy
 └── tools/                             # @McpTool beans
     ├── ImporterApiTools.java
     ├── AutoUploadTools.java
@@ -172,7 +229,9 @@ Add tools as Spring beans with `@McpTool` methods under `tools/`. Resources use 
 
 ## Security
 
-- `/mcp` requires the configured bearer token when `MCP_BEARER_TOKEN` is set.
+- `/mcp` requires the configured bearer token in bearer mode when `MCP_BEARER_TOKEN` is set.
+- In OAuth mode `/mcp` requires a non-empty Bearer token but does not validate it locally; Firefly/importer reject invalid tokens on Firefly calls. `list_import_flows` and `validate_import_flow` do not call Firefly.
 - `/actuator/health` is public.
+- OAuth metadata and `/oauth/authorize` / `/oauth/token` proxy endpoints are public.
 - Use TLS or a reverse proxy if the server is reachable beyond localhost.
-- The Firefly PAT grants full Firefly API access as that user; keep it in `.env` or secrets, not in prompts.
+- The Firefly PAT and OAuth tokens grant full Firefly API access as that user; keep them in `.env`/Open WebUI, not in prompts.

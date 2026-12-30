@@ -33,12 +33,20 @@ management:
         enabled: true
 
 mcp:
+  # Public base URL of this MCP server, reachable by browser and MCP clients.
+  # Used for OAuth metadata and the OAuth authorize/token proxy URLs.
+  public-url: ${MCP_PUBLIC_URL:http://localhost:8080}
   auth:
-    # Open WebUI Auth=Bearer sends this token on every MCP request.
-    # Leave empty to disable MCP endpoint authentication (local development only).
+    # bearer = static MCP key (Open WebUI Auth=Bearer)
+    # oauth  = Open WebUI OAuth 2.1 (Static) against Firefly III, per-user tokens
+    mode: ${MCP_AUTH_MODE:bearer}
+    # Required in bearer mode. Ignored in oauth mode.
     bearer-token: ${MCP_BEARER_TOKEN:}
 
 firefly:
+  oauth:
+    # Firefly III base URL for OAuth authorize/token (oauth mode only).
+    base-url: ${FIREFLY_III_URL:}
   importer:
     base-url: ${FIREFLY_IMPORTER_BASE_URL:http://localhost:8081}
     # Firefly III Personal Access Token. Sent to the importer as Authorization: Bearer.

@@ -16,6 +16,7 @@ import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
 import stream.happyhobo.fireflyimporter.mcp.config.McpAuthProperties;
+import stream.happyhobo.fireflyimporter.mcp.config.McpProperties;
 
 /**
  * Protects the MCP endpoint with a static bearer token.
@@ -29,19 +30,23 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
     private static final Logger log = LoggerFactory.getLogger(BearerTokenAuthFilter.class);
     private static final String BEARER_PREFIX = "Bearer ";
 
+    private final McpAuthProperties authProperties;
     private final byte[] expectedToken;
+    private final String resourceMetadataUrl;
 
-    public BearerTokenAuthFilter(McpAuthProperties properties) {
-        String token = properties.bearerToken();
+    public BearerTokenAuthFilter(McpAuthProperties authProperties, McpProperties mcpProperties) {
+        this.authProperties = authProperties;
+        String token = authProperties.bearerToken();
         this.expectedToken = token.getBytes(StandardCharsets.UTF_8);
-        if (token.isBlank()) {
+        this.resourceMetadataUrl = mcpProperties.baseUrl() + "/.well-known/oauth-protected-resource";
+        if (authProperties.isBearer() && token.isBlank()) {
             log.warn("mcp.auth.bearer-token is not set; the MCP endpoint is unauthenticated.");
         }
     }
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
-        if (expectedToken.length == 0) {
+        if (authProperties.isBearer() && expectedToken.length == 0) {
             return true;
         }
         String path = request.getRequestURI();
@@ -53,22 +58,34 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.startsWith(BEARER_PREFIX)) {
-            unauthorized(response);
+            unauthorized(response, authProperties.isOAuth());
             return;
         }
         String presented = header.substring(BEARER_PREFIX.length()).trim();
+        if (authProperties.isOAuth()) {
+            if (presented.isEmpty()) {
+                unauthorized(response, true);
+                return;
+            }
+            filterChain.doFilter(request, response);
+            return;
+        }
         byte[] presentedBytes = presented.getBytes(StandardCharsets.UTF_8);
         if (!MessageDigest.isEqual(expectedToken, presentedBytes)) {
-            unauthorized(response);
+            unauthorized(response, false);
             return;
         }
         filterChain.doFilter(request, response);
     }
 
-    private static void unauthorized(HttpServletResponse response) throws IOException {
+    private void unauthorized(HttpServletResponse response, boolean oauth) throws IOException {
         response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
-        response.setHeader(HttpHeaders.WWW_AUTHENTICATE, "Bearer realm=\"firefly-importer-mcp\"");
+        String challenge = oauth
+                ? "Bearer resource_metadata=\"" + resourceMetadataUrl + "\""
+                : "Bearer realm=\"firefly-importer-mcp\"";
+        response.setHeader(HttpHeaders.WWW_AUTHENTICATE, challenge);
         response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+        response.setCharacterEncoding(StandardCharsets.UTF_8.name());
         response.getWriter().write("{\"error\":\"unauthorized\"}");
     }
 }

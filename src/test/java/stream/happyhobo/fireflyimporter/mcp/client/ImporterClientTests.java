@@ -93,6 +93,16 @@ class ImporterClientTests {
     }
 
     @Test
+    void requestBearerTokenOverridesConfiguredAccessToken() {
+        server.expect(requestTo("http://importer.test/api/import-flows"))
+                .andExpect(header(HttpHeaders.AUTHORIZATION, "Bearer request-firefly-token"))
+                .andRespond(withSuccess("[]", MediaType.APPLICATION_JSON));
+
+        assertThat(client.listImportFlows("request-firefly-token")).isEmpty();
+        server.verify();
+    }
+
+    @Test
     void autoUploadSendsMultipartFiles(@TempDir Path dir) throws IOException {
         Path config = dir.resolve("config.json");
         Path importable = dir.resolve("transactions.csv");

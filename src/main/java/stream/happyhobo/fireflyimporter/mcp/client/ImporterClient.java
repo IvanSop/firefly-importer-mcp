@@ -37,14 +37,22 @@ public class ImporterClient {
     }
 
     public List<ImportFlow> listImportFlows() {
+        return listImportFlows(null);
+    }
+
+    public List<ImportFlow> listImportFlows(String bearerToken) {
         ApiResponse response = execute(authorized(restClient.get()
                 .uri("/api/import-flows")
-                .accept(MediaType.APPLICATION_JSON)));
+                .accept(MediaType.APPLICATION_JSON), bearerToken));
         ensureSuccess(response, "GET /api/import-flows");
         return List.of(readJson(response, ImportFlow[].class));
     }
 
     public ValidationResult validateImportFlow(String flow) {
+        return validateImportFlow(flow, null);
+    }
+
+    public ValidationResult validateImportFlow(String flow, String bearerToken) {
         if (flow == null || flow.isBlank()) {
             throw new ImporterApiException("flow is required.");
         }
@@ -54,12 +62,16 @@ public class ImporterClient {
         }
         ApiResponse response = execute(authorized(restClient.get()
                 .uri("/api/import-flows/validate/{flow}", cleaned)
-                .accept(MediaType.APPLICATION_JSON)));
+                .accept(MediaType.APPLICATION_JSON), bearerToken));
         ensureSuccess(response, "GET /api/import-flows/validate/" + cleaned);
         return readJson(response, ValidationResult.class);
     }
 
     public String autoUpload(String configJsonPath, String importableFilePath) {
+        return autoUpload(configJsonPath, importableFilePath, null);
+    }
+
+    public String autoUpload(String configJsonPath, String importableFilePath, String bearerToken) {
         String secret = requireSecret();
         Path configPath = requireReadableFile(configJsonPath, "config JSON file");
 
@@ -75,12 +87,13 @@ public class ImporterClient {
                 .uri("/autoupload")
                 .contentType(MediaType.MULTIPART_FORM_DATA)
                 .accept(MediaType.APPLICATION_JSON)
-                .body(multipart.build())));
+                .body(multipart.build()), bearerToken));
         return extractMessage(response, "auto-upload");
     }
 
-    private RestClient.RequestHeadersSpec<?> authorized(RestClient.RequestHeadersSpec<?> spec) {
-        String token = properties.accessToken();
+    private RestClient.RequestHeadersSpec<?> authorized(RestClient.RequestHeadersSpec<?> spec,
+            String requestToken) {
+        String token = requestToken != null && !requestToken.isBlank() ? requestToken : properties.accessToken();
         if (token == null || token.isBlank()) {
             return spec;
         }
