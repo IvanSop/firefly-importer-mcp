@@ -65,8 +65,11 @@ Set:
 ```bash
 MCP_AUTH_MODE=oauth
 MCP_PUBLIC_URL=http://localhost:8080      # reachable by browser and Open WebUI
-FIREFLY_III_URL=https://firefly.example   # reachable by browser and MCP server
+FIREFLY_III_URL=https://firefly.example   # browser-facing, used for OAuth authorize redirect
+FIREFLY_III_INTERNAL_URL=http://firefly:8080  # optional, used server-side for /oauth/token
 ```
+
+`FIREFLY_III_INTERNAL_URL` is optional. When empty, the server-side token proxy also uses `FIREFLY_III_URL`. Set it when the browser and container reach Firefly through different URLs, e.g. public HTTPS vs internal Docker network.
 
 Then:
 
@@ -181,7 +184,8 @@ Client config syntax varies. Some clients use `"streamableHttp"` or `"transport"
 | `MCP_AUTH_MODE` | `bearer` | `bearer` (static key + PAT) or `oauth` (Open WebUI OAuth 2.1 against Firefly) |
 | `MCP_BEARER_TOKEN` | (empty) | Bearer mode: token required on `/mcp`; empty disables MCP auth |
 | `MCP_PUBLIC_URL` | `http://localhost:8080` | Public MCP base URL used in OAuth metadata and redirects |
-| `FIREFLY_III_URL` | (empty) | OAuth mode: Firefly III base URL for authorize/token proxy |
+| `FIREFLY_III_URL` | (empty) | OAuth mode: browser-facing Firefly III base URL for the authorize redirect |
+| `FIREFLY_III_INTERNAL_URL` | (empty) | OAuth mode: optional server-side Firefly III URL for the token proxy; defaults to `FIREFLY_III_URL` |
 | `FIREFLY_III_ACCESS_TOKEN` | (empty) | Bearer mode: Firefly PAT forwarded to the importer |
 | `SERVER_PORT` | `8080` | HTTP port |
 | `FIREFLY_IMPORTER_BASE_URL` | `http://localhost:8081` | Base URL of the data importer |

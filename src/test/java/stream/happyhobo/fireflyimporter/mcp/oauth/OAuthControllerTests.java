@@ -40,7 +40,7 @@ class OAuthControllerTests {
         RestClient restClient = builder.baseUrl("http://firefly.test").build();
         controller = new OAuthController(
                 new McpProperties(URI.create("http://mcp.test:8080/")),
-                new FireflyOAuthProperties("http://firefly.test/"),
+                new FireflyOAuthProperties("http://firefly.test/", ""),
                 restClient);
     }
 

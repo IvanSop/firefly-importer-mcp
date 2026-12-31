@@ -37,5 +37,6 @@ class FireflyImporterMcpApplicationTests {
         assertThat(mcpAuthProperties.bearerToken()).isEmpty();
         assertThat(mcpProperties.baseUrl()).isEqualTo("http://localhost:8080");
         assertThat(fireflyOAuthProperties.baseUrl()).isEmpty();
+        assertThat(fireflyOAuthProperties.internalBaseUrl()).isEmpty();
     }
 }

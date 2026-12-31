@@ -14,7 +14,7 @@ public class FireflyOAuthConfiguration {
     @Qualifier("fireflyOAuthRestClient")
     RestClient fireflyOAuthRestClient(FireflyOAuthProperties properties) {
         return RestClient.builder()
-                .baseUrl(properties.requireBaseUrl().toString())
+                .baseUrl(properties.requireInternalBaseUrl().toString())
                 .build();
     }
 }
