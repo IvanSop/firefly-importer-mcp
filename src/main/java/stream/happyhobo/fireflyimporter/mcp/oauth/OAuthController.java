@@ -10,6 +10,8 @@ import java.util.Map;
 import java.util.stream.Collectors;
 
 import jakarta.servlet.http.HttpServletRequest;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Qualifier;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.http.HttpHeaders;
@@ -38,6 +40,8 @@ import stream.happyhobo.fireflyimporter.mcp.config.McpProperties;
 @RestController
 @ConditionalOnProperty(prefix = "mcp.auth", name = "mode", havingValue = "oauth")
 public class OAuthController {
+
+    private static final Logger log = LoggerFactory.getLogger(OAuthController.class);
 
     private final String publicUrl;
     private final String fireflyBaseUrl;
@@ -77,7 +81,10 @@ public class OAuthController {
     public ResponseEntity<Void> authorize(HttpServletRequest request) {
         String query = stripQueryParam(request.getQueryString(), "resource");
         String target = fireflyBaseUrl + "/oauth/authorize" + (query.isEmpty() ? "" : "?" + query);
-        return ResponseEntity.status(HttpStatus.FOUND).location(URI.create(target)).build();
+        URI location = URI.create(target);
+        log.info("OAuth authorize redirect -> {}://{}{}", location.getScheme(), location.getAuthority(),
+                location.getPath());
+        return ResponseEntity.status(HttpStatus.FOUND).location(location).build();
     }
 
     @PostMapping(value = "/oauth/token", consumes = MediaType.APPLICATION_FORM_URLENCODED_VALUE)
@@ -87,8 +94,9 @@ public class OAuthController {
         forwarded.remove("resource");
 
         String authorization = headers.getFirst(HttpHeaders.AUTHORIZATION);
+        long start = System.nanoTime();
         try {
-            return fireflyOAuthRestClient.post()
+            ResponseEntity<String> tokenResponse = fireflyOAuthRestClient.post()
                     .uri("/oauth/token")
                     .contentType(MediaType.APPLICATION_FORM_URLENCODED)
                     .accept(MediaType.APPLICATION_JSON)
@@ -109,8 +117,13 @@ public class OAuthController {
                         }
                         return builder.body(body);
                     });
+            log.info("OAuth token proxy -> {} ({} ms)", tokenResponse.getStatusCode().value(),
+                    (System.nanoTime() - start) / 1_000_000);
+            return tokenResponse;
         }
         catch (RuntimeException e) {
+            log.warn("OAuth token proxy failed: {} ({} ms)", e.getClass().getSimpleName(),
+                    (System.nanoTime() - start) / 1_000_000);
             return ResponseEntity.status(HttpStatus.BAD_GATEWAY)
                     .contentType(MediaType.APPLICATION_JSON)
                     .header(HttpHeaders.CACHE_CONTROL, "no-store")

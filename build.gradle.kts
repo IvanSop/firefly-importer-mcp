@@ -4,7 +4,7 @@ plugins {
 }
 
 group = "stream.happyhobo"
-version = "0.0.2"
+version = "0.0.3"
 description = "MCP server for the Firefly III Data Importer"
 
 java {

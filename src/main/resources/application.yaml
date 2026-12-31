@@ -5,7 +5,7 @@ spring:
     mcp:
       server:
         name: firefly-importer-mcp
-        version: 0.0.2
+        version: 0.0.3
         type: SYNC
         # STREAMABLE = MCP Streamable HTTP at POST /mcp (legacy 2025 protocol).
         # Use MODERN for the 2026-07-28 protocol revision.

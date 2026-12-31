@@ -58,12 +58,14 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
             throws ServletException, IOException {
         String header = request.getHeader(HttpHeaders.AUTHORIZATION);
         if (header == null || !header.startsWith(BEARER_PREFIX)) {
+            log.info("Rejected {} {}: missing bearer token", request.getMethod(), request.getRequestURI());
             unauthorized(response, authProperties.isOAuth());
             return;
         }
         String presented = header.substring(BEARER_PREFIX.length()).trim();
         if (authProperties.isOAuth()) {
             if (presented.isEmpty()) {
+                log.info("Rejected {} {}: empty bearer token", request.getMethod(), request.getRequestURI());
                 unauthorized(response, true);
                 return;
             }
@@ -72,6 +74,7 @@ public class BearerTokenAuthFilter extends OncePerRequestFilter {
         }
         byte[] presentedBytes = presented.getBytes(StandardCharsets.UTF_8);
         if (!MessageDigest.isEqual(expectedToken, presentedBytes)) {
+            log.info("Rejected {} {}: invalid bearer token", request.getMethod(), request.getRequestURI());
             unauthorized(response, false);
             return;
         }

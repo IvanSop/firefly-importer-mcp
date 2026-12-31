@@ -18,12 +18,16 @@ import stream.happyhobo.fireflyimporter.mcp.config.ImporterProperties;
 
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * HTTP client for the Firefly III Data Importer API and its secret-gated auto endpoints.
  */
 @Service
 public class ImporterClient {
+
+    private static final Logger log = LoggerFactory.getLogger(ImporterClient.class);
 
     private static final int MAX_BODY_CHARS = 600;
 
@@ -215,14 +219,19 @@ public class ImporterClient {
     }
 
     private ApiResponse execute(RestClient.RequestHeadersSpec<?> spec) {
+        long start = System.nanoTime();
         try {
             return spec.exchange((request, response) -> {
                 byte[] bytes = response.getBody() == null ? new byte[0] : response.getBody().readAllBytes();
+                log.info("Importer {} {} -> {} ({} ms)", request.getMethod(), request.getURI().getPath(),
+                        response.getStatusCode().value(), (System.nanoTime() - start) / 1_000_000);
                 return new ApiResponse(response.getStatusCode().value(),
                         new String(bytes, StandardCharsets.UTF_8));
             });
         }
         catch (RuntimeException e) {
+            log.warn("Importer request failed: {} ({} ms)", e.getClass().getSimpleName(),
+                    (System.nanoTime() - start) / 1_000_000);
             throw new ImporterApiException("Could not reach the data importer at " + properties.baseUrl() + ": "
                     + e.getMessage(), e);
         }

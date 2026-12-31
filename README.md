@@ -230,3 +230,7 @@ Add tools as Spring beans with `@McpTool` methods under `tools/`. Resources use 
 - OAuth metadata and `/oauth/authorize` / `/oauth/token` proxy endpoints are public.
 - Use TLS or a reverse proxy if the server is reachable beyond localhost.
 - The Firefly PAT and OAuth tokens grant full Firefly API access as that user; keep them in `.env`/Open WebUI, not in prompts.
+
+## Logging
+
+Logs go to stderr (visible through `docker logs`). Request logs include method, path, HTTP status and duration. Query strings, request bodies, headers, bearer tokens, secrets and file contents are never logged. OAuth redirects log only the target scheme/host/path, and importer calls log only the request path and status.
