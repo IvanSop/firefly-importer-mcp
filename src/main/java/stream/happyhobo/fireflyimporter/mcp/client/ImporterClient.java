@@ -1,15 +1,15 @@
 package stream.happyhobo.fireflyimporter.mcp.client;
 
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 
+import org.springframework.core.io.ByteArrayResource;
 import org.springframework.http.MediaType;
+import org.springframework.http.MediaTypeFactory;
 import org.springframework.http.client.MultipartBodyBuilder;
-import org.springframework.core.io.FileSystemResource;
 import org.springframework.http.HttpHeaders;
 import org.springframework.stereotype.Service;
 import org.springframework.web.client.RestClient;
@@ -67,20 +67,27 @@ public class ImporterClient {
         return readJson(response, ValidationResult.class);
     }
 
-    public String autoUpload(String configJsonPath, String importableFilePath) {
-        return autoUpload(configJsonPath, importableFilePath, null);
+    public String autoUpload(String configJson, String importableFileBase64, String importableFileName) {
+        return autoUpload(configJson, importableFileBase64, importableFileName, null);
     }
 
-    public String autoUpload(String configJsonPath, String importableFilePath, String bearerToken) {
+    public String autoUpload(String configJson, String importableFileBase64, String importableFileName,
+            String bearerToken) {
         String secret = requireSecret();
-        Path configPath = requireReadableFile(configJsonPath, "config JSON file");
+        if (configJson == null || configJson.isBlank()) {
+            throw new ImporterApiException("configJson is required.");
+        }
 
         MultipartBodyBuilder multipart = new MultipartBodyBuilder();
         multipart.part("secret", secret);
-        multipart.part("json", new FileSystemResource(configPath));
-        if (importableFilePath != null && !importableFilePath.isBlank()) {
-            Path importablePath = requireReadableFile(importableFilePath, "importable file");
-            multipart.part("importable", new FileSystemResource(importablePath));
+        multipart.part("json", resource(configJson.getBytes(StandardCharsets.UTF_8), "config.json"))
+                .contentType(MediaType.APPLICATION_JSON);
+        if (importableFileBase64 != null && !importableFileBase64.isBlank()) {
+            byte[] bytes = decodeBase64(importableFileBase64);
+            String filename = safeFilename(importableFileName, "import.csv");
+            multipart.part("importable", resource(bytes, filename))
+                    .contentType(MediaTypeFactory.getMediaType(filename)
+                            .orElse(MediaType.APPLICATION_OCTET_STREAM));
         }
 
         ApiResponse response = execute(authorized(restClient.post()
@@ -113,21 +120,35 @@ public class ImporterClient {
         return secret;
     }
 
-    private Path requireReadableFile(String rawPath, String label) {
-        if (rawPath == null || rawPath.isBlank()) {
-            throw new ImporterApiException(label + " path is required.");
-        }
-        Path path;
+    private static byte[] decodeBase64(String value) {
         try {
-            path = Path.of(rawPath.trim()).toAbsolutePath().normalize();
+            return Base64.getDecoder().decode(value.replaceAll("\\s+", ""));
         }
-        catch (RuntimeException e) {
-            throw new ImporterApiException("Invalid " + label + " path: " + rawPath, e);
+        catch (IllegalArgumentException e) {
+            throw new ImporterApiException("importableFileBase64 is not valid base64.");
         }
-        if (!Files.isRegularFile(path) || !Files.isReadable(path)) {
-            throw new ImporterApiException(label + " is not a readable file on the MCP server: " + path);
+    }
+
+    private static ByteArrayResource resource(byte[] bytes, String filename) {
+        return new ByteArrayResource(bytes) {
+            @Override
+            public String getFilename() {
+                return filename;
+            }
+        };
+    }
+
+    private static String safeFilename(String raw, String fallback) {
+        if (raw == null || raw.isBlank()) {
+            return fallback;
         }
-        return path;
+        String name = raw.trim().replace('\\', '/');
+        int slash = name.lastIndexOf('/');
+        if (slash >= 0) {
+            name = name.substring(slash + 1);
+        }
+        name = name.replaceAll("[\\r\\n\"]", "_");
+        return name.isBlank() ? fallback : name;
     }
 
     private String extractMessage(ApiResponse response, String operation) {

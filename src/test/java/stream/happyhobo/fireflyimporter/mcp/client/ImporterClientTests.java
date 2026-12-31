@@ -3,6 +3,7 @@ package stream.happyhobo.fireflyimporter.mcp.client;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.containsString;
+import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.startsWith;
 import static org.springframework.http.HttpMethod.POST;
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.content;
@@ -12,16 +13,14 @@ import static org.springframework.test.web.client.match.MockRestRequestMatchers.
 import static org.springframework.test.web.client.match.MockRestRequestMatchers.requestTo;
 import static org.springframework.test.web.client.response.MockRestResponseCreators.withSuccess;
 
-import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
-import java.nio.file.Path;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.util.Base64;
 import java.util.List;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.junit.jupiter.api.io.TempDir;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.client.MockRestServiceServer;
@@ -103,11 +102,10 @@ class ImporterClientTests {
     }
 
     @Test
-    void autoUploadSendsMultipartFiles(@TempDir Path dir) throws IOException {
-        Path config = dir.resolve("config.json");
-        Path importable = dir.resolve("transactions.csv");
-        Files.writeString(config, "{\"version\":3}");
-        Files.writeString(importable, "date,amount\n");
+    void autoUploadSendsMultipartFiles() {
+        String config = "{\"version\":3}";
+        String importable = Base64.getEncoder()
+                .encodeToString("date,amount\n".getBytes(StandardCharsets.UTF_8));
 
         server.expect(requestTo("http://importer.test/autoupload"))
                 .andExpect(method(POST))
@@ -121,9 +119,20 @@ class ImporterClientTests {
                 .andRespond(withSuccess("{\"message\":\"Translate the import result to a JSON thing.\"}",
                         MediaType.APPLICATION_JSON));
 
-        String message = client.autoUpload(config.toString(), importable.toString());
+        String message = client.autoUpload(config, importable, "transactions.csv");
 
         assertThat(message).isEqualTo("Translate the import result to a JSON thing.");
+        server.verify();
+    }
+
+    @Test
+    void autoUploadSupportsConfigOnly() {
+        server.expect(requestTo("http://importer.test/autoupload"))
+                .andExpect(content().string(containsString("name=\"json\"")))
+                .andExpect(content().string(not(containsString("name=\"importable\""))))
+                .andRespond(withSuccess("{\"message\":\"ok\"}", MediaType.APPLICATION_JSON));
+
+        assertThat(client.autoUpload("{\"version\":3}", null, null)).isEqualTo("ok");
         server.verify();
     }
 
@@ -131,17 +140,25 @@ class ImporterClientTests {
     void autoUploadRequiresConfiguredSecret() {
         ImporterClient noSecret = new ImporterClient(restClient, properties("", ""));
 
-        assertThatThrownBy(() -> noSecret.autoUpload("/tmp/config.json", null))
+        assertThatThrownBy(() -> noSecret.autoUpload("{\"version\":3}", null, null))
                 .isInstanceOf(ImporterApiException.class)
                 .hasMessageContaining("AUTO_IMPORT_SECRET is not configured");
         server.verify();
     }
 
     @Test
-    void autoUploadRejectsMissingFile() {
-        assertThatThrownBy(() -> client.autoUpload("/definitely/missing/config.json", null))
+    void autoUploadRejectsMissingConfig() {
+        assertThatThrownBy(() -> client.autoUpload("  ", null, null))
                 .isInstanceOf(ImporterApiException.class)
-                .hasMessageContaining("not a readable file");
+                .hasMessageContaining("configJson is required");
+        server.verify();
+    }
+
+    @Test
+    void autoUploadRejectsInvalidBase64() {
+        assertThatThrownBy(() -> client.autoUpload("{\"version\":3}", "not base64!!", "transactions.csv"))
+                .isInstanceOf(ImporterApiException.class)
+                .hasMessageContaining("not valid base64");
         server.verify();
     }
 

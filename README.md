@@ -26,7 +26,7 @@ Streamable HTTP only.
 | `auto_upload` | `POST /autoupload` | Uploads config JSON + optional importable file |
 | `ping` | (none) | Placeholder health check |
 
-`auto_upload` reads files on the MCP server and sends them over HTTP to the importer. With Docker, mount the files into the container. The directory-based `autoimport` endpoint is not exposed.
+`auto_upload` takes file contents in the tool arguments: `configJson` is the full configuration JSON text, `importableFileBase64` is the optional base64-encoded importable file, and `importableFileName` is its optional filename. No filesystem access or Docker mounts are needed on the MCP server. The directory-based `autoimport` endpoint is not exposed.
 
 `auto_upload` reads the secret from `FIREFLY_IMPORTER_AUTO_IMPORT_SECRET`; the secret is never a tool argument. Importer requirements:
 
@@ -133,15 +133,6 @@ docker run --rm -p 8080:8080 \
   -e MCP_BEARER_TOKEN=change-me \
   -e FIREFLY_III_ACCESS_TOKEN=your-firefly-pat \
   -e FIREFLY_IMPORTER_BASE_URL=http://host.docker.internal:8081 \
-  firefly-importer-mcp:local
-```
-
-For `auto_upload`, mount the directory containing the files and pass paths inside the container:
-
-```bash
-docker run --rm -p 8080:8080 \
-  -v /host/imports:/imports:ro \
-  ... \
   firefly-importer-mcp:local
 ```
 
